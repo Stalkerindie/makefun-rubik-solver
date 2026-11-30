@@ -32,7 +32,10 @@ function unview(moves, R, useInv){
   return mv;
 }
 
+const viewsCache = new Map();
 export function makeViews(s) {
+  const hit = viewsCache.get(s);
+  if (hit) return hit;
   const cube = Cube.fromFacelets(s);
   const views = [];
   for (const R of rotations) {
@@ -47,7 +50,9 @@ export function makeViews(s) {
   const idv = views.find(v => !v.useInv && isId(v));
   const invv = views.find(v => v.useInv && isId(v));
   const ordered = [idv, invv, ...lbViews.filter(v => v !== idv && v !== invv)];
-  return { cube, views, lbViews, idv, invv, ordered };
+  const out = { cube, views, lbViews, idv, invv, ordered };
+  viewsCache.set(s, out);
+  return out;
 }
 
 function pickView(vs, name) {

@@ -2,22 +2,24 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { moveName } from './cube.mjs';
-import { initTablesSubPdb, getShared } from './solver.mjs';
+import { initTablesSubPdbPar, getShared } from './solver.mjs';
 
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-initTablesSubPdb();
-const shared = getShared();
-
-const ids = readdirSync(I).sort();
-const cubes = ids.map((id, idx) => ({ id, idx, s: readFileSync(join(I, id, 'cube.txt'), 'utf8').trim(), best: null }));
-
 const W = 2;
 const workers = [];
 for (let w = 0; w < W; w++) {
-  workers.push(new Worker(new URL('./search-worker.mjs', import.meta.url), { workerData: { shared } }));
+  const worker = new Worker(new URL('./search-worker.mjs', import.meta.url));
+  worker.setMaxListeners(64);
+  workers.push(worker);
 }
+await initTablesSubPdbPar();
+const shared = getShared();
+for (const w of workers) w.postMessage({ type: 'init', shared });
+
+const ids = readdirSync(I).sort();
+const cubes = ids.map((id, idx) => ({ id, idx, s: readFileSync(join(I, id, 'cube.txt'), 'utf8').trim(), best: null }));
 
 let taskSeq = 0;
 function runTasks(tasks) {
@@ -26,7 +28,16 @@ function runTasks(tasks) {
     const results = new Array(tasks.length);
     let done = 0;
     const queues = Array.from({ length: W }, () => []);
-    tasks.forEach((t, i) => queues[i % W].push({ ...t, pos: i, taskId: taskSeq++ }));
+    const loads = new Array(W).fill(0);
+    const order = tasks.map((t, i) => i).sort((a, b) => (tasks[b].stage.budget - tasks[a].stage.budget) || (a - b));
+    for (const i of order) {
+      let wi = 0;
+      for (let w = 1; w < W; w++) {
+        if (loads[w] < loads[wi] || (loads[w] === loads[wi] && queues[w].length <= queues[wi].length)) wi = w;
+      }
+      queues[wi].push({ ...tasks[i], pos: i, taskId: taskSeq++ });
+      loads[wi] += tasks[i].stage.budget;
+    }
     const sendNext = (wi) => {
       const q = queues[wi];
       if (q.length === 0) return;
@@ -60,9 +71,8 @@ const GLOBAL_BUDGET = 26000000;
 let used = 0;
 
 // Pass 1: cheap attempts, then guarantee a solution for every cube.
-used += applyResults(await runTasks(cubes.map((cube) => ({ cube, stage: { view: 'id', target: 17, budget: 20000 } }))));
-used += applyResults(await runTasks(cubes.filter((c) => !c.best || c.best.length > 18).map((cube) => ({ cube, stage: { view: 'inv', target: 18, budget: 600000 } }))));
-used += applyResults(await runTasks(cubes.filter((c) => !c.best).map((cube) => ({ cube, stage: { view: 'lb0', target: 18, budget: 200000 } }))));
+used += applyResults(await runTasks(cubes.map((cube) => ({ cube, stage: { view: 'id', target: 17, budget: 10000 } }))));
+used += applyResults(await runTasks(cubes.filter((c) => !c.best || c.best.length > 18).map((cube) => ({ cube, stage: { view: 'inv', target: 18, budget: 450000 } }))));
 
 
 // Pass 2: staged global allocation. Each round spends node budget only on
@@ -72,7 +82,7 @@ async function runRound(specs, pred) {
   const cands = cubes.filter(pred).sort((a, b) => (gain(b.best.length) - gain(a.best.length)) || (a.idx - b.idx));
   for (let i = 0; i < cands.length; i += W) {
     if (used >= GLOBAL_BUDGET) break;
-    const batch = cands.slice(i, i + W);
+    const batch = cands.slice(i, i + W).filter(pred);
     const tasks = [];
     for (const cube of batch) {
       for (const sp of specs) tasks.push({ cube, stage: { view: sp.view, target: sp.target ?? cube.best.length - 1, budget: sp.budget } });
@@ -86,10 +96,10 @@ const gt18 = (c) => c.best && c.best.length > 18;
 const eq17 = (c) => c.best && c.best.length === 17;
 
 const eq18 = (c) => c.best && c.best.length === 18;
-await runRound([{ view: 'lb0', target: 17, budget: 700000 }], eq18);
+await runRound([{ view: 'lb0', target: 17, budget: 250000 }], eq18);
 for (let start = 2; start < 48; start += 8) {
   const probeSpecs = [];
-  for (let i = start; i < Math.min(48, start + 8); i++) probeSpecs.push({ view: 'ord' + i, target: 17, budget: 20000 });
+  for (let i = start; i < Math.min(48, start + 8); i++) probeSpecs.push({ view: 'ord' + i, target: 17, budget: 7000 });
   await runRound(probeSpecs, eq18);
 }
 used += applyResults(await runTasks(cubes.filter((c) => !c.best).map((cube) => ({ cube, stage: { view: 'lb0', target: 18, budget: 6000000 } }))));
@@ -106,9 +116,11 @@ for (const stage of [
 }
 await runRound([{ view: 'lb0', target: 18, budget: 6000000 }], gt18);
 await runRound([{ view: 'lb1', target: 18, budget: 6000000 }], gt18);
-await runRound([{ view: 'id', target: 17, budget: 3000000 }], gt17);
-await runRound([{ view: 'id', target: 17, budget: 8000000 }], gt17);
-await runRound([{ view: 'inv', target: 17, budget: 5000000 }, { view: 'lb0', target: 17, budget: 3000000 }, { view: 'lb1', target: 17, budget: 3000000 }], gt17);
+for (let start = 2; start < 48; start += 8) {
+  const probeSpecs = [];
+  for (let i = start; i < Math.min(48, start + 8); i++) probeSpecs.push({ view: 'ord' + i, target: 17, budget: 3000 });
+  await runRound(probeSpecs, gt17);
+}
 
 for (const w of workers) await w.terminate();
 
