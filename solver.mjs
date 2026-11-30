@@ -256,6 +256,77 @@ export function initTablesSubPdb() {
   USE_PDB = false; USE_SMALL = true; USE_DIST = true; USE_SUBPDB = true;
 }
 
+export function initTablesLight() {
+  buildMoveTablesOnly();
+  const all18 = [...Array(18).keys()];
+  pruneTF = bfsPrune(2187, 2048, twistMove, flipMove, all18);
+  pruneTS = bfsPrune(2187, 495, twistMove, sliceMove, all18);
+  pruneFS = bfsPrune(2048, 495, flipMove, sliceMove, all18);
+  pruneCS = bfsPrune(40320, 24, cornerMove, sliceEdgeMove, P2MOVES);
+  pruneES = bfsPrune(40320, 24, edgeMove, sliceEdgeMove, P2MOVES);
+  cornerDist = sabI8(40320).fill(-1);
+  cornerDist[0] = 0;
+  { const q = new Int32Array(40320); let qh = 0, qt = 0; q[qt++] = 0;
+    while (qh < qt) { const cur = q[qh++]; const d = cornerDist[cur] + 1;
+      for (let m = 0; m < 18; m++) { const n = cornerMoveFull[cur * 18 + m]; if (cornerDist[n] === -1) { cornerDist[n] = d; q[qt++] = n; } } } }
+  { const solvedEp = new Int8Array([0,1,2,3,4,5,6,7,8,9,10,11]); const st = subsetGet(solvedEp, 0, 2, false); e1Dist = sabI8(1320).fill(-1); e1Dist[st]=0; const q=[st]; for(let i=0;i<q.length;i++){ const cur=q[i]; for(let m=0;m<18;m++){ const n=e1Move[cur*18+m]; if(e1Dist[n]===-1){ e1Dist[n]=e1Dist[cur]+1; q.push(n); } } } }
+  pdbCE1 = sabU8(0);
+  const sab01 = new SharedArrayBuffer(40320 * 132);
+  const sab23 = new SharedArrayBuffer(40320 * 132);
+  pdb01 = buildPdbCE(sab01, subMove01, 0, 1, 132);
+  pdb23 = buildPdbCE(sab23, subMove23, 2, 3, 132);
+  dist7Bits = sabU32(0); dist8Bits = sabU32(0);
+  m7Key = sabU32(0); m7Len = sabU8(0); m7Used = sabU8(0);
+  USE_PDB = false; USE_SMALL = true; USE_DIST = false; USE_SUBPDB = true;
+  ORDER_CHILDREN = true; CHUNK_SIZE = 1;
+}
+
+export function initTablesLightNoSub() {
+  buildMoveTablesOnly();
+  const all18 = [...Array(18).keys()];
+  pruneTF = bfsPrune(2187, 2048, twistMove, flipMove, all18);
+  pruneTS = bfsPrune(2187, 495, twistMove, sliceMove, all18);
+  pruneFS = bfsPrune(2048, 495, flipMove, sliceMove, all18);
+  pruneCS = bfsPrune(40320, 24, cornerMove, sliceEdgeMove, P2MOVES);
+  pruneES = bfsPrune(40320, 24, edgeMove, sliceEdgeMove, P2MOVES);
+  cornerDist = sabI8(40320).fill(-1);
+  cornerDist[0] = 0;
+  { const q = new Int32Array(40320); let qh = 0, qt = 0; q[qt++] = 0;
+    while (qh < qt) { const cur = q[qh++]; const d = cornerDist[cur] + 1;
+      for (let m = 0; m < 18; m++) { const n = cornerMoveFull[cur * 18 + m]; if (cornerDist[n] === -1) { cornerDist[n] = d; q[qt++] = n; } } } }
+  { const solvedEp = new Int8Array([0,1,2,3,4,5,6,7,8,9,10,11]); const st = subsetGet(solvedEp, 0, 2, false); e1Dist = sabI8(1320).fill(-1); e1Dist[st]=0; const q=[st]; for(let i=0;i<q.length;i++){ const cur=q[i]; for(let m=0;m<18;m++){ const n=e1Move[cur*18+m]; if(e1Dist[n]===-1){ e1Dist[n]=e1Dist[cur]+1; q.push(n); } } } }
+  pdbCE1 = sabU8(0); pdb01 = sabU8(0); pdb23 = sabU8(0);
+  dist7Bits = sabU32(0); dist8Bits = sabU32(0);
+  m7Key = sabU32(0); m7Len = sabU8(0); m7Used = sabU8(0);
+  USE_PDB = false; USE_SMALL = true; USE_DIST = false; USE_SUBPDB = false;
+  ORDER_CHILDREN = true; CHUNK_SIZE = 1;
+}
+
+export function initTablesDist7Only() {
+  buildMoveTablesOnly();
+  const all18 = [...Array(18).keys()];
+  pruneTF = bfsPrune(2187, 2048, twistMove, flipMove, all18);
+  pruneTS = bfsPrune(2187, 495, twistMove, sliceMove, all18);
+  pruneFS = bfsPrune(2048, 495, flipMove, sliceMove, all18);
+  pruneCS = bfsPrune(40320, 24, cornerMove, sliceEdgeMove, P2MOVES);
+  pruneES = bfsPrune(40320, 24, edgeMove, sliceEdgeMove, P2MOVES);
+  cornerDist = sabI8(40320).fill(-1);
+  cornerDist[0] = 0;
+  { const q = new Int32Array(40320); let qh = 0, qt = 0; q[qt++] = 0;
+    while (qh < qt) { const cur = q[qh++]; const d = cornerDist[cur] + 1;
+      for (let m = 0; m < 18; m++) { const n = cornerMoveFull[cur * 18 + m]; if (cornerDist[n] === -1) { cornerDist[n] = d; q[qt++] = n; } } } }
+  { const solvedEp = new Int8Array([0,1,2,3,4,5,6,7,8,9,10,11]); const st = subsetGet(solvedEp, 0, 2, false); e1Dist = sabI8(1320).fill(-1); e1Dist[st]=0; const q=[st]; for(let i=0;i<q.length;i++){ const cur=q[i]; for(let m=0;m<18;m++){ const n=e1Move[cur*18+m]; if(e1Dist[n]===-1){ e1Dist[n]=e1Dist[cur]+1; q.push(n); } } } }
+  pdbCE1 = sabU8(0);
+  const sab01 = new SharedArrayBuffer(40320 * 132);
+  const sab23 = new SharedArrayBuffer(40320 * 132);
+  pdb01 = buildPdbCE(sab01, subMove01, 0, 1, 132);
+  pdb23 = buildPdbCE(sab23, subMove23, 2, 3, 132);
+  buildDist7Fast();
+  dist8Bits = sabU32(0);
+  USE_PDB = false; USE_SMALL = true; USE_DIST = true; USE_SUBPDB = true;
+  ORDER_CHILDREN = true; CHUNK_SIZE = 1;
+}
+
 export function buildPrunePdb(g) {
   twistMove = new Uint16Array(g.twistMove); flipMove = new Uint16Array(g.flipMove); sliceMove = new Uint16Array(g.sliceMove);
   cornerMove = new Uint16Array(g.cornerMove); edgeMove = new Uint16Array(g.edgeMove); sliceEdgeMove = new Uint8Array(g.sliceEdgeMove);
@@ -742,12 +813,11 @@ function distLE9tf(t, f, s) {
   const nk = (t * 2048 + f) * 495 + s;
   const idx = (nk * 2654435761) & DLE9_MASK;
   if (dle9Key[idx] === nk + 1) return dle9Val[idx] === 1;
-  let ok = (dist8Bits[nk >>> 5] & (1 << (nk & 31))) !== 0;
+  let ok = distLE8tf(t, f, s);
   if (!ok) {
     const tb = t * 18, fb = f * 18, sb = s * 18;
     for (let m = 0; m < 18; m++) {
-      const nk2 = (twistMove[tb + m] * 2048 + flipMove[fb + m]) * 495 + sliceMove[sb + m];
-      if (dist8Bits[nk2 >>> 5] & (1 << (nk2 & 31))) { ok = true; break; }
+      if (distLE8tf(twistMove[tb + m], flipMove[fb + m], sliceMove[sb + m])) { ok = true; break; }
     }
   }
   dle9Key[idx] = nk + 1; dle9Val[idx] = ok ? 1 : 0;
@@ -976,7 +1046,7 @@ export function solveBound(cube, maxTotal, nodeBudget, d1only = -1, stats = null
       if (USE_DIST && d1 <= 8) {
         const nk = (nt * 2048 + nf) * 495 + ns;
         if (d1 === 8) {
-          if (!(B8[nk >>> 5] & (1 << (nk & 31)))) continue;
+          if (!distLE8tf(nt, nf, ns)) continue;
         } else if (d1 === 7) {
           if (!(B7[nk >>> 5] & (1 << (nk & 31)))) continue;
           if (clb < 7) clb = 7;
@@ -1122,7 +1192,7 @@ export function solveBoundDFS(cube, maxTotal, nodeBudget, stats = null) {
       if (USE_DIST && rem1 <= 8) {
         const nk = (nt * 2048 + nf) * 495 + ns;
         if (rem1 === 8) {
-          if (!(B8[nk >>> 5] & (1 << (nk & 31)))) continue;
+          if (!distLE8tf(nt, nf, ns)) continue;
         } else if (rem1 === 7) {
           if (!(B7[nk >>> 5] & (1 << (nk & 31)))) continue;
           if (clb < 7) clb = 7;
