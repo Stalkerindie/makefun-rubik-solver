@@ -351,77 +351,6 @@ export function buildPrunePdb(g) {
   return { pruneTF: pruneTF.buffer, pruneTS: pruneTS.buffer, pruneFS: pruneFS.buffer, pruneCS: pruneCS.buffer, pruneES: pruneES.buffer, cornerDist: cornerDist.buffer, e1Dist: e1Dist.buffer, pdb01: pdb01.buffer, pdb23: pdb23.buffer };
 }
 
-export async function initTablesSubPdbPar() {
-  buildMoveTablesOnly();
-  const { Worker } = await import('node:worker_threads');
-  const pw = new Worker(new URL('./prune-worker.mjs', import.meta.url), {
-    workerData: { twistMove: twistMove.buffer, flipMove: flipMove.buffer, sliceMove: sliceMove.buffer, cornerMove: cornerMove.buffer, edgeMove: edgeMove.buffer, sliceEdgeMove: sliceEdgeMove.buffer, cornerMoveFull: cornerMoveFull.buffer, e1Move: e1Move.buffer, subMove01: subMove01.buffer, subMove23: subMove23.buffer },
-  });
-  const pdone = new Promise((res, rej) => { pw.on('message', res); pw.on('error', rej); });
-  const { ft, ff, fs, fface, fn } = buildDist7To6();
-  const ftS = sabU16(fn); ftS.set(ft.subarray(0, fn));
-  const ffS = sabU16(fn); ffS.set(ff.subarray(0, fn));
-  const fsS = sabU16(fn); fsS.set(fs.subarray(0, fn));
-  const ffaceS = sabI8(fn); ffaceS.set(fface.subarray(0, fn));
-  const fmid = fn >> 1;
-  const mk7 = (start, end) => new Worker(new URL('./dist7-worker.mjs', import.meta.url), {
-    workerData: { twistMove: twistMove.buffer, flipMove: flipMove.buffer, sliceMove: sliceMove.buffer, ft: ftS.buffer, ff: ffS.buffer, fs: fsS.buffer, fface: ffaceS.buffer, dist7: dist7Bits.buffer, start, end },
-  });
-  const dw1 = mk7(0, fmid), dw2 = mk7(fmid, fn);
-  const d7done = Promise.all([dw1, dw2].map((w) => new Promise((res, rej) => { w.on('message', res); w.on('error', rej); })));
-  const [r1, r2] = await d7done;
-  await dw1.terminate(); await dw2.terminate();
-  dist7Bits.set(new Uint32Array(r1.b7));
-  const l7t = new Uint16Array(22000000), l7f = new Uint16Array(22000000), l7s = new Uint16Array(22000000), l7face = new Int8Array(22000000);
-  let l7n = 0;
-  { const nt = new Uint16Array(r1.nt), nf = new Uint16Array(r1.nf), ns = new Uint16Array(r1.ns), nface = new Int8Array(r1.nface);
-    for (let i = 0; i < r1.nn; i++) { l7t[l7n] = nt[i]; l7f[l7n] = nf[i]; l7s[l7n] = ns[i]; l7face[l7n] = nface[i]; l7n++; } }
-  { const nt = new Uint16Array(r2.nt), nf = new Uint16Array(r2.nf), ns = new Uint16Array(r2.ns), nface = new Int8Array(r2.nface);
-    for (let i = 0; i < r2.nn; i++) {
-      const nk = (nt[i] * 2048 + nf[i]) * 495 + ns[i];
-      const wi = nk >>> 5, bit = 1 << (nk & 31);
-      if (dist7Bits[wi] & bit) continue;
-      dist7Bits[wi] |= bit;
-      l7t[l7n] = nt[i]; l7f[l7n] = nf[i]; l7s[l7n] = ns[i]; l7face[l7n] = nface[i]; l7n++;
-    } }
-  const PAIRS = 2187 * 2048;
-  const pairStartsS = sabU32(PAIRS + 1);
-  for (let i = 0; i < l7n; i++) pairStartsS[l7t[i] * 2048 + l7f[i] + 1]++;
-  for (let p = 0; p < PAIRS; p++) pairStartsS[p + 1] += pairStartsS[p];
-  const sortedSS = sabU16(l7n);
-  const cursor = new Uint32Array(PAIRS);
-  for (let p = 0; p < PAIRS; p++) cursor[p] = pairStartsS[p];
-  for (let i = 0; i < l7n; i++) sortedSS[cursor[l7t[i] * 2048 + l7f[i]]++] = l7s[i] * 18;
-  const bounds = [0];
-  for (let k = 1; k < 3; k++) {
-    let pm = bounds[k - 1];
-    while (pairStartsS[pm] < Math.floor(l7n * k / 3)) pm++;
-    bounds.push(pm);
-  }
-  bounds.push(PAIRS);
-  const mk = (p0, p1) => new Worker(new URL('./dist-worker.mjs', import.meta.url), {
-    workerData: { twistMove: twistMove.buffer, flipMove: flipMove.buffer, sliceMove: sliceMove.buffer, sortedS: sortedSS.buffer, pairStarts: pairStartsS.buffer, dist7: dist7Bits.buffer, p0, p1 },
-  });
-  const ws = [mk(bounds[0], bounds[1]), mk(bounds[1], bounds[2]), mk(bounds[2], bounds[3])];
-  const done = Promise.all(ws.map((w) => new Promise((res, rej) => { w.on('message', res); w.on('error', rej); })));
-  const bs = await done;
-  dist8Bits = sabU32(dist7Bits.length);
-  dist8Bits.set(new Uint32Array(bs[0]));
-  for (let k = 1; k < 3; k++) {
-    const Bk = new Uint32Array(bs[k]);
-    for (let i = 0; i < Bk.length; i++) dist8Bits[i] |= Bk[i];
-  }
-  for (const w of ws) await w.terminate();
-  const pr = await pdone;
-  await pw.terminate();
-  pruneTF = new Uint8Array(pr.pruneTF); pruneTS = new Uint8Array(pr.pruneTS); pruneFS = new Uint8Array(pr.pruneFS);
-  pruneCS = new Uint8Array(pr.pruneCS); pruneES = new Uint8Array(pr.pruneES);
-  cornerDist = new Int8Array(pr.cornerDist); e1Dist = new Int8Array(pr.e1Dist);
-  pdb01 = new Uint8Array(pr.pdb01); pdb23 = new Uint8Array(pr.pdb23);
-  pdbCE1 = sabU8(0);
-  USE_PDB = false; USE_SMALL = true; USE_DIST = true; USE_SUBPDB = true;
-}
-
 export function initTablesPdbCE1() {
   initTablesSync(true);
   const sab = new SharedArrayBuffer(40320 * 1320);
@@ -1259,17 +1188,6 @@ export function buildPdbInto(sab) {
   buildMoveTablesOnly();
   buildPdbCE1(sab);
 }
-export async function initTables() {
-  const { Worker } = await import('node:worker_threads');
-  const sab = new SharedArrayBuffer(40320 * 1320);
-  const w = new Worker(new URL('./pdb-worker.mjs', import.meta.url), { workerData: { sab } });
-  const done = new Promise((res, rej) => { w.on('message', res); w.on('error', rej); });
-  initTablesSync(true);
-  await done;
-  pdbCE1 = new Uint8Array(sab);
-  await w.terminate();
-}
-
 export function getShared() {
   return {
     twistMove: twistMove.buffer, flipMove: flipMove.buffer, sliceMove: sliceMove.buffer,

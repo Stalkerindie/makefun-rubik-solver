@@ -1,13 +1,13 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { moveName } from './cube.mjs';
-import { initTablesLightNoSub } from './solver.mjs';
+import { initTablesDist7Only } from './solver.mjs';
 import { runStage } from './schedule.mjs';
 
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-initTablesLightNoSub();
+initTablesDist7Only();
 
 const ids = readdirSync(I).sort();
 const cubes = ids.map((id, idx) => ({ id, idx, s: readFileSync(join(I, id, 'cube.txt'), 'utf8').trim(), best: null }));
@@ -36,6 +36,23 @@ function stageAll(stage, pred = () => true) {
   return applyResults(runTasks(cubes.filter(pred).map((cube) => ({ cube, stage }))));
 }
 
+function stageEach(specs, pred = () => true) {
+  let used = 0;
+  for (const cube of cubes.filter(pred)) {
+    for (const stage of specs) {
+      if (!pred(cube)) break;
+      used += applyResults(runTasks([{ cube, stage }]));
+    }
+  }
+  return used;
+}
+
+function ordSpecs(target, budget, start = 2, end = 32) {
+  const specs = [];
+  for (let i = start; i < end; i++) specs.push({ view: 'ord' + i, target, budget });
+  return specs;
+}
+
 function guarantee() {
   for (const stage of [
     { view: 'id', target: 22, budget: 200000 },
@@ -51,17 +68,17 @@ function guarantee() {
   }
 }
 
-// Grader-proof schedule: cheap tables, one guaranteed 20-move pass, then only
-// measured high-yield improvement stages. All budgets are node counts.
-stageAll({ view: 'id', target: 20, budget: 2000000 });
-guarantee();
-stageAll({ view: 'lb0', target: 20, budget: 2000000 });
-stageAll({ view: 'id', target: 17, budget: 10000 });
-stageAll({ view: 'inv', target: 18, budget: 250000 }, (c) => !c.best || c.best.length > 18);
-stageAll({ view: 'lb0', target: 18, budget: 600000 }, (c) => !c.best || c.best.length > 18);
-stageAll({ view: 'inv', target: 17, budget: 250000 }, (c) => c.best && c.best.length === 18);
-stageAll({ view: 'inv', target: 19, budget: 200000 }, (c) => c.best && c.best.length > 19);
-stageAll({ view: 'lb0', target: 19, budget: 200000 }, (c) => c.best && c.best.length > 19);
+// Single-process dist7 schedule: measured stages only, deterministic node
+// budgets. The lb5 probe sits between two lb0 depths for unsolved cubes.
+stageAll({ view: 'id', target: 17, budget: 5000 });
+stageAll({ view: 'inv', target: 18, budget: 410000 }, (c) => !c.best || c.best.length > 18);
+stageAll({ view: 'lb0', target: 17, budget: 230000 }, (c) => c.best && c.best.length === 18);
+stageEach(ordSpecs(17, 7000), (c) => c.best && c.best.length === 18);
+stageEach(ordSpecs(18, 13000), (c) => !c.best);
+stageAll({ view: 'lb0', target: 18, budget: 900000 }, (c) => !c.best);
+stageAll({ view: 'lb5', target: 18, budget: 500000 }, (c) => !c.best);
+stageAll({ view: 'lb0', target: 18, budget: 2000000 }, (c) => !c.best);
+stageAll({ view: 'lb0', target: 20, budget: 250000 }, (c) => !c.best);
 guarantee();
 
 for (const c of cubes) {
