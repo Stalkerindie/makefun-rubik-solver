@@ -37,16 +37,39 @@ const getEdgeUD = (ep) => permCoord(ep.slice(0, 8));
 const getSliceEdge = (ep) => permCoord([ep[8] - 8, ep[9] - 8, ep[10] - 8, ep[11] - 8]);
 
 const P2MOVES = [0, 1, 2, 9, 10, 11, 4, 7, 13, 16]; // U,U2,U',D,D2,D',R2,F2,L2,B2
+const MOVES_BY_FACE = [];
+for (let lf = -1; lf < 6; lf++) {
+  const arr = [];
+  for (let m = 0; m < 18; m++) {
+    const face = (m / 3) | 0;
+    if (face === lf) continue;
+    if (lf >= 0 && (face % 3) === (lf % 3) && face < lf) continue;
+    arr.push(m);
+  }
+  MOVES_BY_FACE.push(arr);
+}
 let twistMove, flipMove, sliceMove, cornerMove, edgeMove, sliceEdgeMove, cornerMoveFull;
 const sabU8 = (n) => new Uint8Array(new SharedArrayBuffer(n));
 const sabI8 = (n) => new Int8Array(new SharedArrayBuffer(n));
 const sabU16 = (n) => new Uint16Array(new SharedArrayBuffer(n * 2));
 const sabU32 = (n) => new Uint32Array(new SharedArrayBuffer(n * 4));
 let pruneTS, pruneFS, pruneCS, pruneES, pruneTF, cornerDist;
-let epPerm18, e1Move;
-let dist8Bits, dist7Bits, pdbCE1, e1Dist;
+let epPerm18, e1Move, subMove01, subMove23;
+let dist8Bits, dist7Bits, pdbCE1, e1Dist, pdb01, pdb23;
 export let USE_PDB = true;
+export let USE_DIST = true;
+export let USE_SMALL = false;
 export function setUsePdb(v){ USE_PDB = v; }
+export function setUseDist(v){ USE_DIST = v; }
+export function setUseSmall(v){ USE_SMALL = v; }
+export let CHUNK_SIZE = 3000;
+export function setChunkSize(v){ CHUNK_SIZE = v; }
+export let ORDER_CHILDREN = false;
+export function setOrderChildren(v){ ORDER_CHILDREN = v; }
+export let USE_SUBPDB = false;
+export function setUseSubPdb(v){ USE_SUBPDB = v; }
+export let USE_DIST8 = true;
+export function setUseDist8(v){ USE_DIST8 = v; }
 
 function bfsPrune(sizeA, sizeB, moveA, moveB, moves) {
   const dist = sabI8(sizeA * sizeB).fill(-1);
@@ -182,6 +205,22 @@ export function buildMoveTablesOnly() {
       e1Move[s * 18 + m] = subsetGet(nep12, 0, 2, false);
     }
   }
+  subMove01 = sabU16(132 * 18);
+  subMove23 = sabU16(132 * 18);
+  for (let s = 0; s < 132; s++) {
+    subsetSet(ep12, 0, 1, s);
+    for (let m = 0; m < 18; m++) {
+      const src = epSrc[m];
+      for (let i = 0; i < 12; i++) nep12[i] = ep12[src[i]];
+      subMove01[s * 18 + m] = subsetGet(nep12, 0, 1, false);
+    }
+    subsetSet(ep12, 2, 3, s);
+    for (let m = 0; m < 18; m++) {
+      const src = epSrc[m];
+      for (let i = 0; i < 12; i++) nep12[i] = ep12[src[i]];
+      subMove23[s * 18 + m] = subsetGet(nep12, 2, 3, false);
+    }
+  }
 }
 
 export function initTablesSync(skipPdb = false) {
@@ -197,10 +236,99 @@ export function initTablesSync(skipPdb = false) {
   { const q = new Int32Array(40320); let qh = 0, qt = 0; q[qt++] = 0;
     while (qh < qt) { const cur = q[qh++]; const d = cornerDist[cur] + 1;
       for (let m = 0; m < 18; m++) { const n = cornerMoveFull[cur * 18 + m]; if (cornerDist[n] === -1) { cornerDist[n] = d; q[qt++] = n; } } } }
-  buildMitm7Hash();
-  buildDist8();
+  buildDistFast();
   if (!skipPdb) buildPdbCE1();
   { const solvedEp = new Int8Array([0,1,2,3,4,5,6,7,8,9,10,11]); const st = subsetGet(solvedEp, 0, 2, false); e1Dist = sabI8(1320).fill(-1); e1Dist[st]=0; const q=[st]; for(let i=0;i<q.length;i++){ const cur=q[i]; for(let m=0;m<18;m++){ const n=e1Move[cur*18+m]; if(e1Dist[n]===-1){ e1Dist[n]=e1Dist[cur]+1; q.push(n); } } } }
+}
+
+export function initTablesFast() {
+  buildMoveTablesOnly();
+  const all18 = [...Array(18).keys()];
+  pruneTF = bfsPrune(2187, 2048, twistMove, flipMove, all18);
+  pruneTS = bfsPrune(2187, 495, twistMove, sliceMove, all18);
+  pruneFS = bfsPrune(2048, 495, flipMove, sliceMove, all18);
+  pruneCS = bfsPrune(40320, 24, cornerMove, sliceEdgeMove, P2MOVES);
+  pruneES = bfsPrune(40320, 24, edgeMove, sliceEdgeMove, P2MOVES);
+  cornerDist = sabI8(40320).fill(-1);
+  cornerDist[0] = 0;
+  { const q = new Int32Array(40320); let qh = 0, qt = 0; q[qt++] = 0;
+    while (qh < qt) { const cur = q[qh++]; const d = cornerDist[cur] + 1;
+      for (let m = 0; m < 18; m++) { const n = cornerMoveFull[cur * 18 + m]; if (cornerDist[n] === -1) { cornerDist[n] = d; q[qt++] = n; } } } }
+  { const solvedEp = new Int8Array([0,1,2,3,4,5,6,7,8,9,10,11]); const st = subsetGet(solvedEp, 0, 2, false); e1Dist = sabI8(1320).fill(-1); e1Dist[st]=0; const q=[st]; for(let i=0;i<q.length;i++){ const cur=q[i]; for(let m=0;m<18;m++){ const n=e1Move[cur*18+m]; if(e1Dist[n]===-1){ e1Dist[n]=e1Dist[cur]+1; q.push(n); } } } }
+  USE_PDB = false; USE_DIST = false;
+}
+
+export function initTablesDist() {
+  initTablesSync(true);
+  pdbCE1 = sabU8(0);
+  USE_PDB = false; USE_SMALL = true; USE_DIST = true;
+}
+
+export function initTablesSubPdb() {
+  initTablesSync(true);
+  pdbCE1 = sabU8(0);
+  const sab01 = new SharedArrayBuffer(40320 * 132);
+  const sab23 = new SharedArrayBuffer(40320 * 132);
+  pdb01 = buildPdbCE(sab01, subMove01, 0, 1, 132);
+  pdb23 = buildPdbCE(sab23, subMove23, 2, 3, 132);
+  USE_PDB = false; USE_SMALL = true; USE_DIST = true; USE_SUBPDB = true;
+}
+
+function buildDist7Fast() {
+  m7Key = sabU32(M7_CAP);
+  m7Len = sabU8(M7_CAP);
+  m7Used = sabU8(M7_CAP);
+  dist7Bits = sabU32(Math.floor((2187 * 2048 * 495 + 31) / 32));
+  dist7Bits[0] = 1;
+  m7Insert(0, 0);
+  const CAP = 22000000;
+  let ft = new Uint16Array(CAP), ff = new Uint16Array(CAP), fs = new Uint16Array(CAP), fface = new Int8Array(CAP);
+  let nt = new Uint16Array(CAP), nf = new Uint16Array(CAP), ns = new Uint16Array(CAP), nface = new Int8Array(CAP);
+  let fn = 1;
+  ft[0] = 0; ff[0] = 0; fs[0] = 0; fface[0] = -1;
+  let l7t = null, l7f = null, l7s = null, l7n = 0;
+  const TM = twistMove, FM = flipMove, SM = sliceMove, B7 = dist7Bits;
+  for (let d = 0; d < 7; d++) {
+    let nn = 0;
+    for (let i = 0; i < fn; i++) {
+      const tb = ft[i] * 18, fb = ff[i] * 18, sb = fs[i] * 18, lf = fface[i];
+      for (let m = 0; m < 18; m++) {
+        const face = (m / 3) | 0;
+        if (face === lf) continue;
+        if (lf >= 0 && (face % 3) === (lf % 3) && face < lf) continue;
+        const ntt = TM[tb + m], nff = FM[fb + m], nss = SM[sb + m];
+        const nk = (ntt * 2048 + nff) * 495 + nss;
+        const wi = nk >>> 5, bit = 1 << (nk & 31);
+        if (B7[wi] & bit) continue;
+        B7[wi] |= bit;
+        if (d < 6) m7Insert(nk, d + 1);
+        nt[nn] = ntt; nf[nn] = nff; ns[nn] = nss; nface[nn] = face; nn++;
+      }
+    }
+    const tt = ft; ft = nt; nt = tt;
+    const tf = ff; ff = nf; nf = tf;
+    const ts = fs; fs = ns; ns = ts;
+    const tfa = fface; fface = nface; nface = tfa;
+    fn = nn;
+    if (d === 6) { l7t = ft; l7f = ff; l7s = fs; l7n = fn; }
+  }
+  return { l7t, l7f, l7s, l7n };
+}
+
+function buildDistFast() {
+  const { l7t, l7f, l7s, l7n } = buildDist7Fast();
+  if (!USE_DIST8) { dist8Bits = dist7Bits; return; }
+  dist8Bits = sabU32(dist7Bits.length);
+  dist8Bits.set(dist7Bits);
+  const B8 = dist8Bits;
+  const TM = twistMove, FM = flipMove, SM = sliceMove;
+  for (let i = 0; i < l7n; i++) {
+    const tb = l7t[i] * 18, fb = l7f[i] * 18, sb = l7s[i] * 18;
+    for (let m = 0; m < 18; m++) {
+      const nk = (TM[tb + m] * 2048 + FM[fb + m]) * 495 + SM[sb + m];
+      B8[nk >>> 5] |= (1 << (nk & 31));
+    }
+  }
 }
 
 function buildDist8() {
@@ -308,8 +436,8 @@ function distLE8(k) {
   return ok;
 }
 
-function buildPdbCE(sab, moveTable, lo, hi) {
-  const total = 40320 * 1320;
+function buildPdbCE(sab, moveTable, lo, hi, size = 1320) {
+  const total = 40320 * size;
   const pdb = sab ? new Uint8Array(sab) : new Uint8Array(total);
   const visited = new Uint32Array(Math.floor((total + 31) / 32));
   const solvedEp = new Int8Array([0,1,2,3,4,5,6,7,8,9,10,11]);
@@ -317,7 +445,7 @@ function buildPdbCE(sab, moveTable, lo, hi) {
   pdb[start] = 0;
   visited[start >>> 5] |= (1 << (start & 31));
   const CM1320 = new Uint32Array(40320 * 18);
-  for (let i = 0; i < 40320 * 18; i++) CM1320[i] = cornerMoveFull[i] * 1320;
+  for (let i = 0; i < 40320 * 18; i++) CM1320[i] = cornerMoveFull[i] * size;
   const movesByFace = [];
   for (let lf = -1; lf < 6; lf++) {
     const arr = [];
@@ -329,24 +457,24 @@ function buildPdbCE(sab, moveTable, lo, hi) {
     }
     movesByFace.push(arr);
   }
-  const queue = new Uint32Array(total);
+  const qc = new Uint32Array(total);
+  const qe = new Uint16Array(total);
+  const qd = new Uint8Array(total);
   const qFace = new Int8Array(total);
   let qh = 0, qt = 0;
-  queue[qt] = start; qFace[qt] = -1; qt++;
-  const PDB = pdb, EM = moveTable, VIS = visited;
+  qc[qt] = (start / size) | 0; qe[qt] = start % size; qd[qt] = 0; qFace[qt] = -1; qt++;
+  const PDB = pdb, EM = moveTable, VIS = visited, CMF = cornerMoveFull;
   while (qh < qt) {
-    const st = queue[qh], lf = qFace[qh]; qh++;
-    const d = PDB[st] + 1;
-    const e1 = st % 1320;
-    const c = (st / 1320) | 0;
+    const c = qc[qh], e1 = qe[qh], lf = qFace[qh]; const d = qd[qh] + 1; qh++;
     const cb = c * 18, eb = e1 * 18;
     const moves = movesByFace[lf + 1];
     for (let i = 0; i < moves.length; i++) {
       const m = moves[i];
-      const ns = CM1320[cb + m] + EM[eb + m];
+      const ne = EM[eb + m];
+      const ns = CM1320[cb + m] + ne;
       const wi = ns >>> 5;
       const bit = 1 << (ns & 31);
-      if (!(VIS[wi] & bit)) { VIS[wi] |= bit; PDB[ns] = d; queue[qt] = ns; qFace[qt] = (m / 3) | 0; qt++; }
+      if (!(VIS[wi] & bit)) { VIS[wi] |= bit; PDB[ns] = d; qc[qt] = CMF[cb + m]; qe[qt] = ne; qd[qt] = d; qFace[qt] = (m / 3) | 0; qt++; }
     }
   }
   return pdb;
@@ -448,6 +576,8 @@ function exactDist1(t, f, s) {
   const len = m7Lookup(nk);
   if (len >= 0) return len;
   const B8 = dist8Bits;
+  if (dist7Bits[nk >>> 5] & (1 << (nk & 31))) return 7;
+  if (!USE_DIST8) return 8;
   if (B8[nk >>> 5] & (1 << (nk & 31))) return 8;
   const TM = twistMove, FM = flipMove, SM = sliceMove;
   for (let m = 0; m < 18; m++) {
@@ -479,28 +609,70 @@ export function lowerBound1(cube) {
   return Math.max(pruneTF[t * 2048 + f], pruneTS[t * 495 + s], pruneFS[f * 495 + s]);
 }
 
-export function solveBound(cube, maxTotal, nodeBudget, d1only = -1) {
+function phase2SearchEff(corner, edge, sliceEdge, effBound, budget, out, lastMove) {
+  if (corner === 0 && edge === 0 && sliceEdge === 0) return true;
+  const lb = phase2LB(corner, edge, sliceEdge);
+  if (lb > effBound + 2) return false;
+  const cb = corner * 10, eb = edge * 10, sb = sliceEdge * 10;
+  const lastFace = lastMove >= 0 ? (lastMove / 3) | 0 : -1;
+  const lastTurns = lastMove >= 0 ? (lastMove % 3) + 1 : 0;
+  const cand = [];
+  for (let mi = 0; mi < 10; mi++) {
+    const m = P2MOVES[mi];
+    const f = (m / 3) | 0;
+    let saving = 0;
+    if (f === lastFace) saving = ((lastTurns + (m % 3) + 1) % 4 === 0) ? 2 : 1;
+    const childBound = effBound + saving - 1;
+    if (childBound < 0) continue;
+    const nc = cornerMove[cb + mi], ne = edgeMove[eb + mi], ns = sliceEdgeMove[sb + mi];
+    const nlb = phase2LB(nc, ne, ns);
+    if (nlb > childBound) continue;
+    cand.push({ mi, nc, ne, ns, nlb, childBound, saving });
+  }
+  cand.sort((a, b) => (a.nlb - b.nlb) || (b.saving - a.saving));
+  for (const c of cand) {
+    if (--budget.left < 0) throw BUDGET_OUT;
+    out.prevFace = faceOf(P2MOVES[c.mi]);
+    out.moves.push(P2MOVES[c.mi]);
+    if (phase2Search(c.nc, c.ne, c.ns, c.childBound, budget, out)) return true;
+    out.moves.pop();
+    out.prevFace = -1;
+  }
+  return false;
+}
+
+export function solveBound(cube, maxTotal, nodeBudget, d1only = -1, stats = null, slack = 0) {
   const TM = twistMove, FM = flipMove, SM = sliceMove, CM = cornerMoveFull;
   const PT = pruneTF, PS = pruneTS, PF = pruneFS;
   const EP18 = epPerm18;
   const B7 = dist7Bits, B8 = dist8Bits;
-  const PDB = pdbCE1;
+  const PDB = USE_PDB ? pdbCE1 : null;
+  const SM01 = subMove01, SM23 = subMove23, P01 = pdb01, P23 = pdb23, CD = cornerDist, E1D = e1Dist, EM1 = e1Move;
+  const SUB = USE_SUBPDB;
   const cubeEp = cube.ep;
   const twist0 = getTwist(cube.co), flip0 = getFlip(cube.eo), slice0 = getSlice(cube.ep), corner0 = getCorner(cube.cp);
   const e10 = subsetGet(cube.ep, 0, 2, false);
+  const s010 = subsetGet(cube.ep, 0, 1, false);
+  const s230 = subsetGet(cube.ep, 2, 3, false);
   const lb10 = Math.max(PT[twist0 * 2048 + flip0], PS[twist0 * 495 + slice0], PF[flip0 * 495 + slice0]);
   const budget = new Budget(nodeBudget);
   const path = new Int8Array(24);
+  const childScratch = [];
+  for (let d = 0; d < 24; d++) childScratch.push(new Int32Array(18 * 10));
   const epA = new Int8Array(12), epB = new Int8Array(12);
   let chunk = [];
+  let candCount = 0;
+  const candInfo = stats ? [] : null;
+  if (stats) stats.cands = candInfo;
   const seen = new Map();
   function evaluateChunk() {
     if (chunk.length === 0) return;
     chunk.sort((a, b) => a.lb2 - b.lb2);
     for (const cand of chunk) {
       const bound2 = maxTotal - cand.g;
-      if (cand.lb2 > bound2) continue;
-      const key = (cand.corner * 40320 + cand.edge) * 24 + cand.se;
+      if (cand.lb2 > bound2 + slack) continue;
+      const lastMove = cand.moves.length ? cand.moves[cand.moves.length - 1] : -1;
+      const key = ((cand.corner * 40320 + cand.edge) * 24 + cand.se) * 19 + (slack > 0 ? lastMove + 1 : 0);
       const prevBound = seen.get(key);
       if (prevBound !== undefined && bound2 <= prevBound) continue;
       seen.set(key, bound2);
@@ -509,7 +681,7 @@ export function solveBound(cube, maxTotal, nodeBudget, d1only = -1) {
       const p2budget = new Budget(cap);
       const p2 = { moves: [], prevFace: -1 };
       let ok = false;
-      try { ok = phase2Search(cand.corner, cand.edge, cand.se, bound2, p2budget, p2); } catch (e) { if (e !== BUDGET_OUT) throw e; }
+      try { ok = slack > 0 ? phase2SearchEff(cand.corner, cand.edge, cand.se, bound2, p2budget, p2, lastMove) : phase2Search(cand.corner, cand.edge, cand.se, bound2, p2budget, p2); } catch (e) { if (e !== BUDGET_OUT) throw e; }
       budget.left -= (cap - p2budget.left);
       if (ok) {
         const sol = mergeMoves(cand.moves.concat(p2.moves));
@@ -518,7 +690,7 @@ export function solveBound(cube, maxTotal, nodeBudget, d1only = -1) {
     }
     chunk = [];
   }
-  function collect(twist, flip, slice, corner, e1, depth, g, prevFace, lb1) {
+  function collect(twist, flip, slice, corner, e1, s01, s23, depth, g, prevFace, lb1) {
     if (lb1 > depth) return;
     if (twist === 0 && flip === 0 && slice === 0) {
       let ep = epA, ep2 = epB;
@@ -530,22 +702,25 @@ export function solveBound(cube, maxTotal, nodeBudget, d1only = -1) {
       }
       const edge = getEdgeUD(ep), se = getSliceEdge(ep);
       const lb2 = phase2LB(corner, edge, se);
-      if (g + lb2 <= maxTotal) {
-        chunk.push({ moves: Array.from(path.subarray(0, g)), corner, edge, se, lb2, g });
-        if (chunk.length >= 3000) evaluateChunk();
+      if (g + lb2 <= maxTotal + slack) {
+        chunk.push({ moves: Array.from(path.subarray(0, g)), corner, edge, se, lb2, g }); candCount++;
+        if (candInfo) candInfo.push({ g, lb2, last: g > 0 ? path[g - 1] : -1, corner, edge, se });
+        if (chunk.length >= CHUNK_SIZE) evaluateChunk();
       }
       return;
     }
     if (depth === 0) return;
-    const tb = twist * 18, fb = flip * 18, sb = slice * 18, cb = corner * 18, eb = e1 * 18;
+    const tb = twist * 18, fb = flip * 18, sb = slice * 18, cb = corner * 18, eb = e1 * 18, s01b = s01 * 18, s23b = s23 * 18;
     const d1 = depth - 1;
     const g1 = g + 1;
-    for (let m = 0; m < 18; m++) {
+    const scr = childScratch[g];
+    let nch = 0;
+    const moves = MOVES_BY_FACE[prevFace + 1];
+    for (let mi = 0; mi < moves.length; mi++) {
+      const m = moves[mi];
       const f = (m / 3) | 0;
-      if (f === prevFace) continue;
-      if (prevFace >= 0 && (f % 3) === (prevFace % 3) && f < prevFace) continue;
       const nt = TM[tb + m], nf = FM[fb + m], ns = SM[sb + m];
-      let clb = PT[nt * 2048 + nf];
+      let clb = PT[(nt << 11) + nf];
       if (clb > d1) continue;
       const v2 = PS[nt * 495 + ns];
       if (v2 > d1) continue;
@@ -553,10 +728,10 @@ export function solveBound(cube, maxTotal, nodeBudget, d1only = -1) {
       const v3 = PF[nf * 495 + ns];
       if (v3 > d1) continue;
       if (v3 > clb) clb = v3;
-      if (d1 <= 8) {
+      if (USE_DIST && d1 <= 8) {
         const nk = (nt * 2048 + nf) * 495 + ns;
         if (d1 === 8) {
-          if (!(B8[nk >>> 5] & (1 << (nk & 31)))) continue;
+          if (USE_DIST8 && !(B8[nk >>> 5] & (1 << (nk & 31)))) continue;
         } else if (d1 === 7) {
           if (!(B7[nk >>> 5] & (1 << (nk & 31)))) continue;
           if (clb < 7) clb = 7;
@@ -567,21 +742,60 @@ export function solveBound(cube, maxTotal, nodeBudget, d1only = -1) {
         }
       }
       const nc = CM[cb + m];
-      const ne1 = e1Move[eb + m];
-      const pd = PDB[nc * 1320 + ne1];
-      if (g1 + (clb > pd ? clb : pd) > maxTotal) continue;
-      if (--budget.left < 0) throw BUDGET_OUT;
-      path[g] = m;
-      collect(nt, nf, ns, nc, ne1, d1, g1, f, clb);
+      const ns01 = SM01[s01b + m];
+      const ns23 = SM23[s23b + m];
+      let pd;
+      let ne1 = e1;
+      if (SUB) {
+        const p01 = P01[nc * 132 + ns01];
+        const p23 = P23[nc * 132 + ns23];
+        pd = p01 > p23 ? p01 : p23;
+      } else {
+        ne1 = EM1[eb + m];
+        pd = PDB ? PDB[nc * 1320 + ne1] : (USE_SMALL ? Math.max(CD[nc], E1D[ne1]) : 0);
+      }
+      if (g1 + (clb > pd ? clb : pd) > maxTotal + slack) continue;
+      if (!ORDER_CHILDREN) {
+        if (--budget.left < 0) throw BUDGET_OUT;
+        path[g] = m;
+        collect(nt, nf, ns, nc, ne1, ns01, ns23, d1, g1, f, clb);
+      } else {
+        const h = clb > pd ? clb : pd;
+        const o = nch * 10;
+        scr[o] = h * 128 + clb * 8 + pd; scr[o + 1] = m; scr[o + 2] = nt; scr[o + 3] = nf; scr[o + 4] = ns; scr[o + 5] = nc; scr[o + 6] = ne1; scr[o + 7] = clb; scr[o + 8] = ns01; scr[o + 9] = ns23;
+        nch++;
+      }
+    }
+    if (ORDER_CHILDREN) {
+      for (let i = 1; i < nch; i++) {
+        const o = i * 10;
+        const s0 = scr[o], s1 = scr[o + 1], s2 = scr[o + 2], s3 = scr[o + 3], s4 = scr[o + 4], s5 = scr[o + 5], s6 = scr[o + 6], s7 = scr[o + 7], s8 = scr[o + 8], s9 = scr[o + 9];
+        let j = i - 1;
+        while (j >= 0 && scr[j * 10] > s0) {
+          const jo = j * 10, no = jo + 10;
+          scr[no] = scr[jo]; scr[no + 1] = scr[jo + 1]; scr[no + 2] = scr[jo + 2]; scr[no + 3] = scr[jo + 3]; scr[no + 4] = scr[jo + 4]; scr[no + 5] = scr[jo + 5]; scr[no + 6] = scr[jo + 6]; scr[no + 7] = scr[jo + 7]; scr[no + 8] = scr[jo + 8]; scr[no + 9] = scr[jo + 9];
+          j--;
+        }
+        const no = (j + 1) * 10;
+        scr[no] = s0; scr[no + 1] = s1; scr[no + 2] = s2; scr[no + 3] = s3; scr[no + 4] = s4; scr[no + 5] = s5; scr[no + 6] = s6; scr[no + 7] = s7; scr[no + 8] = s8; scr[no + 9] = s9;
+      }
+      for (let i = 0; i < nch; i++) {
+        const o = i * 10;
+        if (--budget.left < 0) throw BUDGET_OUT;
+        path[g] = scr[o + 1];
+        collect(scr[o + 2], scr[o + 3], scr[o + 4], scr[o + 5], scr[o + 6], scr[o + 8], scr[o + 9], d1, g1, (scr[o + 1] / 3) | 0, scr[o + 7]);
+      }
     }
   }
   try {
-    const d1lo = d1only >= 0 ? d1only : exactDist1(twist0, flip0, slice0);
+    const d1lo = d1only >= 0 ? d1only : (USE_DIST ? exactDist1(twist0, flip0, slice0) : lb10);
     const d1hi = d1only >= 0 ? d1only : Math.min(maxTotal, 16);
     for (let d1 = d1lo; d1 <= d1hi; d1++) {
-      chunk = [];
-      collect(twist0, flip0, slice0, corner0, e10, d1, 0, -1, lb10);
+      chunk = []; candCount = 0;
+      const before = budget.left;
+      collect(twist0, flip0, slice0, corner0, e10, s010, s230, d1, 0, -1, lb10);
       evaluateChunk();
+      if (stats) stats.push({ d1, nodes: before - budget.left, cand: candCount });
     }
   } catch (e) {
     if (e && e.found) return { moves: e.found, nodes: nodeBudget - budget.left };
@@ -590,8 +804,141 @@ export function solveBound(cube, maxTotal, nodeBudget, d1only = -1) {
   return { moves: null, nodes: nodeBudget - budget.left };
 }
 
+export function solveBoundDFS(cube, maxTotal, nodeBudget, stats = null) {
+  const TM = twistMove, FM = flipMove, SM = sliceMove, CM = cornerMoveFull;
+  const PT = pruneTF, PS = pruneTS, PF = pruneFS;
+  const EP18 = epPerm18;
+  const B7 = dist7Bits, B8 = dist8Bits;
+  const PDB = USE_PDB ? pdbCE1 : null;
+  const cubeEp = cube.ep;
+  const twist0 = getTwist(cube.co), flip0 = getFlip(cube.eo), slice0 = getSlice(cube.ep), corner0 = getCorner(cube.cp);
+  const e10 = subsetGet(cube.ep, 0, 2, false);
+  const lb10 = Math.max(PT[twist0 * 2048 + flip0], PS[twist0 * 495 + slice0], PF[flip0 * 495 + slice0]);
+  const budget = new Budget(nodeBudget);
+  const path = new Int8Array(24);
+  const childScratch = [];
+  for (let d = 0; d < 24; d++) childScratch.push(new Int32Array(18 * 8));
+  const epA = new Int8Array(12), epB = new Int8Array(12);
+  const seen = new Map();
+  let leaves = 0, cand = 0, p2calls = 0;
+  function tryPhase2(corner, g) {
+    let ep = epA, ep2 = epB;
+    for (let i = 0; i < 12; i++) ep[i] = cubeEp[i];
+    for (let i = 0; i < g; i++) {
+      const mb = path[i] * 12;
+      for (let to = 0; to < 12; to++) ep2[to] = ep[EP18[mb + to]];
+      const tmp = ep; ep = ep2; ep2 = tmp;
+    }
+    const edge = getEdgeUD(ep), se = getSliceEdge(ep);
+    const lb2 = phase2LB(corner, edge, se);
+    const bound2 = maxTotal - g;
+    if (lb2 > bound2) return;
+    cand++;
+    const key = (corner * 40320 + edge) * 24 + se;
+    const prevBound = seen.get(key);
+    if (prevBound !== undefined && bound2 <= prevBound) return;
+    seen.set(key, bound2);
+    const cap = Math.min(1000000, budget.left);
+    if (cap <= 0) throw BUDGET_OUT;
+    p2calls++;
+    const p2budget = new Budget(cap);
+    const p2 = { moves: [], prevFace: -1 };
+    let ok = false;
+    try { ok = phase2Search(corner, edge, se, bound2, p2budget, p2); } catch (e) { if (e !== BUDGET_OUT) throw e; }
+    budget.left -= (cap - p2budget.left);
+    if (ok) {
+      const sol = mergeMoves(Array.from(path.subarray(0, g)).concat(p2.moves));
+      if (sol.length <= maxTotal) throw { found: sol };
+    }
+  }
+  function dfs(twist, flip, slice, corner, e1, g, prevFace, lb1) {
+    if (twist === 0 && flip === 0 && slice === 0) { leaves++; tryPhase2(corner, g); return; }
+    if (g >= maxTotal) return;
+    const rem = maxTotal - g;
+    if (lb1 > rem) return;
+    const tb = twist * 18, fb = flip * 18, sb = slice * 18, cb = corner * 18, eb = e1 * 18;
+    const g1 = g + 1;
+    const rem1 = rem - 1;
+    const scr = childScratch[g];
+    let nch = 0;
+    for (let m = 0; m < 18; m++) {
+      const f = (m / 3) | 0;
+      if (f === prevFace) continue;
+      if (prevFace >= 0 && (f % 3) === (prevFace % 3) && f < prevFace) continue;
+      const nt = TM[tb + m], nf = FM[fb + m], ns = SM[sb + m];
+      let clb = PT[nt * 2048 + nf];
+      if (clb > rem1) continue;
+      const v2 = PS[nt * 495 + ns];
+      if (v2 > rem1) continue;
+      if (v2 > clb) clb = v2;
+      const v3 = PF[nf * 495 + ns];
+      if (v3 > rem1) continue;
+      if (v3 > clb) clb = v3;
+      if (USE_DIST && rem1 <= 8) {
+        const nk = (nt * 2048 + nf) * 495 + ns;
+        if (rem1 === 8) {
+          if (!(B8[nk >>> 5] & (1 << (nk & 31)))) continue;
+        } else if (rem1 === 7) {
+          if (!(B7[nk >>> 5] & (1 << (nk & 31)))) continue;
+          if (clb < 7) clb = 7;
+        } else {
+          const len = m7Lookup(nk);
+          if (len < 0 || len > rem1) continue;
+          if (len > clb) clb = len;
+        }
+      }
+      const nc = CM[cb + m];
+      const ne1 = e1Move[eb + m];
+      const pd = PDB ? PDB[nc * 1320 + ne1] : (USE_SMALL ? Math.max(cornerDist[nc], e1Dist[ne1]) : 0);
+      const h = clb > pd ? clb : pd;
+      if (g1 + h > maxTotal) continue;
+      const o = nch * 8;
+      scr[o] = h * 128 + clb * 8 + pd; scr[o + 1] = m; scr[o + 2] = nt; scr[o + 3] = nf; scr[o + 4] = ns; scr[o + 5] = nc; scr[o + 6] = ne1; scr[o + 7] = clb;
+      nch++;
+    }
+    for (let i = 1; i < nch; i++) {
+      const o = i * 8;
+      const s0 = scr[o], s1 = scr[o + 1], s2 = scr[o + 2], s3 = scr[o + 3], s4 = scr[o + 4], s5 = scr[o + 5], s6 = scr[o + 6], s7 = scr[o + 7];
+      let j = i - 1;
+      while (j >= 0 && scr[j * 8] > s0) {
+        const jo = j * 8, no = jo + 8;
+        scr[no] = scr[jo]; scr[no + 1] = scr[jo + 1]; scr[no + 2] = scr[jo + 2]; scr[no + 3] = scr[jo + 3]; scr[no + 4] = scr[jo + 4]; scr[no + 5] = scr[jo + 5]; scr[no + 6] = scr[jo + 6]; scr[no + 7] = scr[jo + 7];
+        j--;
+      }
+      const no = (j + 1) * 8;
+      scr[no] = s0; scr[no + 1] = s1; scr[no + 2] = s2; scr[no + 3] = s3; scr[no + 4] = s4; scr[no + 5] = s5; scr[no + 6] = s6; scr[no + 7] = s7;
+    }
+    for (let i = 0; i < nch; i++) {
+      const o = i * 8;
+      if (--budget.left < 0) throw BUDGET_OUT;
+      path[g] = scr[o + 1];
+      dfs(scr[o + 2], scr[o + 3], scr[o + 4], scr[o + 5], scr[o + 6], g1, (scr[o + 1] / 3) | 0, scr[o + 7]);
+    }
+  }
+  try {
+    dfs(twist0, flip0, slice0, corner0, e10, 0, -1, lb10);
+  } catch (e) {
+    if (stats) stats.push({ leaves, cand, p2calls });
+    if (e && e.found) return { moves: e.found, nodes: nodeBudget - budget.left };
+    if (e !== BUDGET_OUT) throw e;
+  }
+  if (stats) stats.push({ leaves, cand, p2calls });
+  return { moves: null, nodes: nodeBudget - budget.left };
+}
+
 export function pdbAt(cube){ const c=getCorner(cube.cp); const e1=subsetGet(cube.ep,0,2,false); return pdbCE1[c*1320+e1]; }
 export function distInfo(cube){ const t=getTwist(cube.co), f=getFlip(cube.eo), s=getSlice(cube.ep); const nk=(t*2048+f)*495+s; return {t,f,s, in8: distLE8(nk), in7: !!(dist7Bits[nk>>>5]&(1<<(nk&31))), m7: m7Lookup(nk)}; }
+export function rootHeuristics(cube){
+  const t=getTwist(cube.co), f=getFlip(cube.eo), s=getSlice(cube.ep), c=getCorner(cube.cp);
+  const s01=subsetGet(cube.ep,0,1,false), s23=subsetGet(cube.ep,2,3,false);
+  return {
+    lb1: Math.max(pruneTF[t*2048+f], pruneTS[t*495+s], pruneFS[f*495+s]),
+    exact1: exactDist1(t,f,s),
+    pd01: pdb01[c*132+s01],
+    pd23: pdb23[c*132+s23],
+    cornerDist: cornerDist[c],
+  };
+}
 
 export function buildPdbInto(sab) {
   buildMoveTablesOnly();
@@ -617,6 +964,7 @@ export function getShared() {
     cornerDist: cornerDist.buffer, epPerm18: epPerm18.buffer, e1Move: e1Move.buffer,
     dist7Bits: dist7Bits.buffer, dist8Bits: dist8Bits.buffer, pdbCE1: pdbCE1.buffer,
     e1Dist: e1Dist.buffer, m7Key: m7Key.buffer, m7Len: m7Len.buffer, m7Used: m7Used.buffer,
+    subMove01: subMove01.buffer, subMove23: subMove23.buffer, pdb01: pdb01.buffer, pdb23: pdb23.buffer,
   };
 }
 export function initFromShared(g) {
@@ -630,5 +978,6 @@ export function initFromShared(g) {
   e1Move = new Uint16Array(g.e1Move); dist7Bits = new Uint32Array(g.dist7Bits);
   dist8Bits = new Uint32Array(g.dist8Bits); pdbCE1 = new Uint8Array(g.pdbCE1);
   e1Dist = new Int8Array(g.e1Dist); m7Key = new Uint32Array(g.m7Key); m7Len = new Uint8Array(g.m7Len); m7Used = new Uint8Array(g.m7Used);
+  subMove01 = new Uint16Array(g.subMove01); subMove23 = new Uint16Array(g.subMove23); pdb01 = new Uint8Array(g.pdb01); pdb23 = new Uint8Array(g.pdb23);
 }
 

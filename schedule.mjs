@@ -32,9 +32,7 @@ function unview(moves, R, useInv){
   return mv;
 }
 
-// --- solve all ---
-
-export function solveCube(s) {
+export function makeViews(s) {
   const cube = Cube.fromFacelets(s);
   const views = [];
   for (const R of rotations) {
@@ -49,30 +47,25 @@ export function solveCube(s) {
   const idv = views.find(v => !v.useInv && isId(v));
   const invv = views.find(v => v.useInv && isId(v));
   const ordered = [idv, invv, ...lbViews.filter(v => v !== idv && v !== invv)];
-  let budget = 17000000;
-  let best = null;
-  const bestLen = () => best ? best.length : 99;
-  function trySolve(v, target, slice) {
-    if (budget <= 0) return false;
-    const r = S.solveBound(v.cc, target, Math.min(slice, budget));
-    budget -= r.nodes;
-    if (!r.moves) return false;
-    const mv = unview(r.moves, v.R, v.useInv);
-    if (!cube.clone().apply(mv).isSolved()) return false;
-    if (!best || mv.length < best.length) best = mv;
-    return true;
-  }
-  function probe(target, slice, vs) {
-    for (const v of vs) if (trySolve(v, target, slice)) return;
-  }
-  trySolve(idv, 20, 2000000);
-  if (bestLen() > 17) trySolve(idv, 17, 200000);
-  if (bestLen() > 17) probe(17, 20000, ordered);
-  if (bestLen() > 17) probe(17, 1000000, lbViews.slice(0, 2));
-  if (bestLen() > 17) trySolve(idv, 17, 5000000);
-  if (bestLen() > 18) trySolve(idv, 18, 6000000);
-  if (bestLen() > 18) trySolve(invv, 18, 6000000);
-  if (bestLen() > 16) probe(16, 50000, ordered.slice(0, 4));
-  if (!best) trySolve(idv, 21, 30000000);
-  return best;
+  return { cube, views, lbViews, idv, invv, ordered };
+}
+
+function pickView(vs, name) {
+  if (name === 'id') return vs.idv;
+  if (name === 'inv') return vs.invv;
+  if (name.startsWith('lb')) return vs.lbViews[Number(name.slice(2))];
+  if (name.startsWith('ord')) return vs.ordered[Number(name.slice(3))];
+  if (name.startsWith('v')) return vs.views[Number(name.slice(1))];
+  throw new Error(name);
+}
+
+// One deterministic stage: returns {moves|null, nodes}. moves are in original orientation.
+export function runStage(s, stage) {
+  const vs = makeViews(s);
+  const v = pickView(vs, stage.view);
+  const r = S.solveBound(v.cc, stage.target, stage.budget, stage.d1only ?? -1, null, stage.slack ?? 0);
+  if (!r.moves) return { moves: null, nodes: r.nodes };
+  const mv = unview(r.moves, v.R, v.useInv);
+  if (!vs.cube.clone().apply(mv).isSolved()) return { moves: null, nodes: r.nodes };
+  return { moves: mv, nodes: r.nodes };
 }

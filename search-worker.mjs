@@ -1,10 +1,14 @@
 import { workerData, parentPort } from 'node:worker_threads';
-import { Cube } from './cube.mjs';
 import * as S from './solver.mjs';
-import { solveCube } from './schedule.mjs';
+import { runStage } from './schedule.mjs';
 S.initFromShared(workerData.shared);
-const results = {};
-for (const item of workerData.cubes) {
-  results[item.id] = solveCube(item.s);
-}
-parentPort.postMessage(results);
+S.setUsePdb(false);
+S.setUseSmall(true);
+S.setUseDist(true);
+S.setUseSubPdb(true);
+S.setOrderChildren(false);
+S.setChunkSize(3000);
+parentPort.on('message', (task) => {
+  const r = runStage(task.s, task.stage);
+  parentPort.postMessage({ taskId: task.taskId, moves: r.moves, nodes: r.nodes });
+});
