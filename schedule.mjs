@@ -32,6 +32,22 @@ function unview(moves, R, useInv){
   return mv;
 }
 
+// Views related by a UD-axis-preserving rotation have isomorphic two-phase
+// searches (the phase-1 subgroup and the phase-2 move set are invariant), so
+// only one representative per orbit needs to be searched.
+const UD_ROTATIONS = rotations.filter((R) => R.perm[1] === 1);
+function orbitKey(rotIdx, useInv) {
+  const R = rotations[rotIdx];
+  let best = null;
+  for (const Sr of UD_ROTATIONS) {
+    const perm = [0, 1, 2].map((i) => R.perm[Sr.perm[i]]);
+    const sign = [0, 1, 2].map((i) => Sr.sign[i] * R.sign[Sr.perm[i]]);
+    const k = perm.join('') + ':' + sign.join(',');
+    if (best === null || k < best) best = k;
+  }
+  return best + '|' + (useInv ? 1 : 0);
+}
+
 const viewsCache = new Map();
 export function makeViews(s) {
   const hit = viewsCache.get(s);
@@ -50,7 +66,16 @@ export function makeViews(s) {
   const idv = views.find(v => !v.useInv && isId(v));
   const invv = views.find(v => v.useInv && isId(v));
   const ordered = [idv, invv, ...lbViews.filter(v => v !== idv && v !== invv)];
-  const out = { cube, views, lbViews, idv, invv, ordered };
+  const seenOrbits = new Set();
+  const reps = [];
+  views.forEach((v, i) => {
+    const k = orbitKey((i / 2) | 0, i % 2 === 1);
+    if (!seenOrbits.has(k)) { seenOrbits.add(k); reps.push({ v, i, exact: S.exactDist1Of(v.cc) }); }
+  });
+  const minExact = Math.min(...reps.map((r) => r.exact));
+  reps.sort((a, b) => ((a.exact === minExact ? 1 : 0) - (b.exact === minExact ? 1 : 0)) || (a.exact - b.exact) || (a.v.lb - b.v.lb) || (a.i - b.i));
+  const repViews = reps.map((r) => r.v);
+  const out = { cube, views, lbViews, idv, invv, ordered, repViews };
   viewsCache.set(s, out);
   return out;
 }
@@ -60,6 +85,7 @@ function pickView(vs, name) {
   if (name === 'inv') return vs.invv;
   if (name.startsWith('lb')) return vs.lbViews[Number(name.slice(2))];
   if (name.startsWith('ord')) return vs.ordered[Number(name.slice(3))];
+  if (name.startsWith('rep')) return vs.repViews[Number(name.slice(3))];
   if (name.startsWith('v')) return vs.views[Number(name.slice(1))];
   throw new Error(name);
 }

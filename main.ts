@@ -81,6 +81,22 @@ stageAll({ view: 'lb0', target: 18, budget: 2000000 }, (c) => !c.best);
 stageAll({ view: 'lb0', target: 20, budget: 250000 }, (c) => !c.best);
 guarantee();
 
+// d1=14 orbit stage: one representative per UD-symmetry orbit (the most
+// expensive minimum-exactDist1 orbit last), hard per-representative and
+// per-cube node budgets, only for cubes still at 18 moves.
+let orbitLeft = 3600000;
+for (const cube of cubes) {
+  if (!cube.best || cube.best.length !== 18 || orbitLeft <= 0) continue;
+  let left = Math.min(1800000, orbitLeft);
+  for (let i = 0; i < 6; i++) {
+    if (cube.best.length < 18 || left <= 0) break;
+    const cap = Math.min(900000, left);
+    const used = applyResults(runTasks([{ cube, stage: { view: 'rep' + i, target: 17, budget: cap, d1only: 14 } }]));
+    left -= used;
+    orbitLeft -= used;
+  }
+}
+
 for (const c of cubes) {
   mkdirSync(join(O, c.id), { recursive: true });
   writeFileSync(join(O, c.id, 'solution.txt'), c.best.map(moveName).join(' ') + '\n');
